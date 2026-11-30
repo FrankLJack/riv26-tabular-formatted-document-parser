@@ -177,7 +177,7 @@ class S3Upload extends Component {
         }
         this.setState({
             isProcessing: true,
-            state: "Uploading",
+            status: "Uploading",
         })
         const file = selectedFile[0];
         const fileName = file.name;
@@ -188,46 +188,51 @@ class S3Upload extends Component {
         const key = `${keyName}${extension && '.'}${extension}`;
         addProcessingStatus({id: key, status: "Uploading", expirationTime: Math.floor(new Date().getTime()/1000.0) + 604800});
         const thisState = this;
-        uploadData({
-            key: key,
-            data: file,
-            options: {
-                accessLevel: visibility,
-                onProgress({ transferredBytes, totalBytes }) {
-                    if (totalBytes && ((transferredBytes/totalBytes)*100) <= 50) {
-                        thisState.setState({
-                            loadingProgress: (transferredBytes/totalBytes)*100,
-                        });
-                    }
+        try {
+            const result = await uploadData({
+                key: key,
+                data: file,
+                options: {
+                    accessLevel: visibility,
+                    onProgress({ transferredBytes, totalBytes }) {
+                        if (totalBytes && ((transferredBytes/totalBytes)*100) <= 50) {
+                            thisState.setState({
+                                loadingProgress: (transferredBytes/totalBytes)*100,
+                            });
+                        }
+                    },
                 },
-            },
-        }).result.then(
-            (result) => {
-                info = {
-                    key: result.key,
-                    keyName: keyName, 
-                    confidence: confidence,
-                    pages: pages,
-                    file_type: mimeType
-                }
-                updateProcessingStatus({id: key, status: "Processing"});
-                return uploadData({
-                    key: `file_info/${keyName}.json`,
-                    data: JSON.stringify(info),
-                    options: { accessLevel: visibility, contentType: 'json' },
-                }).result;
-            },
-            (err) => {
-                updateProcessingStatus({id: key, status: "Error", errorMessage: "File processing error occurred: " + err.message});
-                return alert('Error uploading file: ', err.message);
+            }).result;
+            info = {
+                key: result.key,
+                keyName: keyName,
+                confidence: confidence,
+                pages: pages,
+                file_type: mimeType
             }
-        ).then(() => {
+            updateProcessingStatus({id: key, status: "Processing"});
+            await uploadData({
+                key: `file_info/${keyName}.json`,
+                data: JSON.stringify(info),
+                options: { accessLevel: visibility, contentType: 'json' },
+            }).result;
             this.setProcessingTimeout();
             this.setState({
                 displayFileOptions: false,
                 fileName: "",
             });
-        });
+        } catch (err) {
+            // Any failure while uploading the file or its info JSON ends up here, so the UI
+            // never stays stuck on the loading screen. The "Error" status is picked up by
+            // componentDidUpdate, which resets the progress state and shows a notification.
+            console.log("Error uploading file: ", err);
+            updateProcessingStatus({id: key, status: "Error", errorMessage: (err && err.message) || "Upload failed"});
+            this.setState({
+                isProcessing: false,
+                loadingProgress: 0,
+                status: "Error",
+            });
+        }
     }
 
     formatPages = (pageInput) => {
